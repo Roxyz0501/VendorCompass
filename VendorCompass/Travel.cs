@@ -57,24 +57,26 @@ internal sealed class Travel(IDalamudPluginInterface pi, IClientState client, IO
 
     public void Update()
     {
-        if (Target is not { } goal || Environment.TickCount64 < nextTick) return;
-        nextTick = Environment.TickCount64 + 200;
+        if (Target is not { } goal) return;
+        var now = Environment.TickCount64;
+        if (now < nextTick) return;
+        nextTick = now + 200;
         try
         {
             if (nextTick > deadline || UnsafeState) { End("Interrupted"); return; }
-            if (awaitingTeleport)
-            {
-                if (Loading || objects.LocalPlayer == null) return;
-                if (client.TerritoryType == origin) return;
-                awaitingTeleport = false;
-            }
-            if (client.TerritoryType != goal.Territory || Loading || objects.LocalPlayer is not { } player)
+            var loading = Loading;
+            if (awaitingTeleport && loading) return;
+            var territory = client.TerritoryType;
+            if (awaitingTeleport && territory == origin) return;
+            var player = loading ? null : objects.LocalPlayer;
+            if (awaitingTeleport && player == null) return;
+            awaitingTeleport = false;
+            if (territory != goal.Territory || player == null)
             { End("Interrupted"); return; }
-            if (Vector3.Distance(player.Position, goal.Position) <= 3.5f)
+            var position = player.Position;
+            if (Vector3.Distance(position, goal.Position) <= 3.5f)
             {
-                var npc = objects.FirstOrDefault(o => o.ObjectKind == Dalamud.Game.ClientState.Objects.Enums.ObjectKind.EventNpc &&
-                    o.BaseId == goal.Npc && Vector3.Distance(o.Position, player.Position) <= 6);
-                End(npc != null ? "Arrived" : "Absent");
+                End(VendorNearby(goal.Npc, position) ? "Arrived" : "Absent");
                 return;
             }
             if (walking)
@@ -88,7 +90,7 @@ internal sealed class Travel(IDalamudPluginInterface pi, IClientState client, IO
             if (path == null)
             {
                 request = new();
-                path = find.InvokeFunc(player.Position, goal.Position, false, request.Token);
+                path = find.InvokeFunc(position, goal.Position, false, request.Token);
                 // Observe a late failure even if this trip is cancelled before the next frame.
                 _ = path.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
                 return;
@@ -104,6 +106,14 @@ internal sealed class Travel(IDalamudPluginInterface pi, IClientState client, IO
         }
         catch (Exception ex) { Fail(ex); }
     }
+    private bool VendorNearby(uint npc, Vector3 position)
+    {
+        foreach (var obj in objects)
+            if (obj.ObjectKind == Dalamud.Game.ClientState.Objects.Enums.ObjectKind.EventNpc &&
+                obj.BaseId == npc && Vector3.Distance(obj.Position, position) <= 6) return true;
+        return false;
+    }
+
     private void Fail(Exception ex)
     {
         log.Warning(ex, "Vendor travel failed");

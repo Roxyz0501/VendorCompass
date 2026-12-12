@@ -10,13 +10,12 @@ internal sealed record Vendor(uint Npc, uint Territory, uint Map, Vector3 Positi
 
 internal sealed class Catalog
 {
-    // One placement array per NPC. Items share those arrays even for very large shops.
-    private readonly Dictionary<uint, HashSet<uint>> sellers = new();
-    private readonly Dictionary<uint, List<Vendor>> locations = new();
+    // Build once in placement order. Items share the immutable Vendor instances.
+    private readonly Dictionary<uint, List<Vendor>> sellers = new();
     public int Count => sellers.Count;
     public bool Has(uint item) => sellers.ContainsKey(item);
-    public IEnumerable<Vendor> Find(uint item) =>
-        sellers.TryGetValue(item, out var npcs) ? npcs.SelectMany(id => locations[id]) : [];
+    public IReadOnlyList<Vendor> Find(uint item) =>
+        sellers.TryGetValue(item, out var places) ? places : [];
 
     public Catalog(GameData game, CancellationToken cancel)
     {
@@ -42,34 +41,38 @@ internal sealed class Catalog
         var inclusions = excel.GetSheet<InclusionShop>();
         var series = excel.GetSubrowSheet<InclusionShopSeries>();
         var stockByNpc = new Dictionary<uint, uint[]>();
+        var shops = new List<uint>();
+        var seen = new HashSet<uint>();
+        void Visit(uint id)
+        {
+            if (id == 0 || !seen.Add(id)) return;
+            if (inventory.ContainsKey(id)) shops.Add(id);
+            else if (pre.TryGetRow(id, out var p)) Visit(p.Target.RowId);
+            else if (topics.TryGetRow(id, out var t))
+                foreach (var child in t.Shop) Visit(child.RowId);
+            else if (talks.TryGetRow(id, out var talk)) Visit(talk.SpecialLinks.RowId);
+            else if (inclusions.TryGetRow(id, out var inc))
+                foreach (var c in inc.Category)
+                    if (c.RowId != 0 && c.ValueNullable is { } cat && series.TryGetRow(cat.InclusionShopSeries.RowId, out var pages))
+                        foreach (var page in pages) Visit(page.SpecialShop.RowId);
+        }
         foreach (var npc in excel.GetSheet<ENpcBase>())
         {
             cancel.ThrowIfCancellationRequested();
-            var shops = new HashSet<uint>();
-            var seen = new HashSet<uint>();
-            void Visit(uint id)
-            {
-                if (id == 0 || !seen.Add(id)) return;
-                if (inventory.ContainsKey(id)) shops.Add(id);
-                else if (pre.TryGetRow(id, out var p)) Visit(p.Target.RowId);
-                else if (topics.TryGetRow(id, out var t))
-                    foreach (var child in t.Shop) Visit(child.RowId);
-                else if (talks.TryGetRow(id, out var talk)) Visit(talk.SpecialLinks.RowId);
-                else if (inclusions.TryGetRow(id, out var inc))
-                    foreach (var c in inc.Category)
-                        if (c.RowId != 0 && c.ValueNullable is { } cat && series.TryGetRow(cat.InclusionShopSeries.RowId, out var pages))
-                            foreach (var page in pages) Visit(page.SpecialShop.RowId);
-            }
+            shops.Clear();
+            seen.Clear();
             foreach (var entry in npc.ENpcData) Visit(entry.RowId);
             if (shops.Count > 0) stockByNpc[npc.RowId] = shops.ToArray();
         }
 
+        var locations = new Dictionary<uint, List<Vendor>>();
         void Place(uint npc, uint territory, uint map, Vector3 pos)
         {
             if (!stockByNpc.ContainsKey(npc) || map == 0 || !float.IsFinite(pos.LengthSquared())) return;
             if (!locations.TryGetValue(npc, out var list)) locations[npc] = list = [];
-            if (!list.Any(v => v.Territory == territory && Vector3.DistanceSquared(v.Position, pos) < 4))
-                list.Add(new(npc, territory, map, pos));
+            foreach (var v in list)
+                if (v.Territory == territory && Vector3.DistanceSquared(v.Position, pos) < 4) return;
+            list.Add(new(npc, territory, map, pos));
         }
         var areas = excel.GetSheet<TerritoryType>().Where(t => t.Map.RowId != 0 && t.TerritoryIntendedUse.RowId is 0 or 1).ToDictionary(t => t.RowId);
         foreach (var row in excel.GetSheet<Level>())
@@ -91,12 +94,18 @@ internal sealed class Catalog
                         Place(enpc.ParentData.ParentData.BaseId, area.RowId, area.Map.RowId, new(p.X, p.Y, p.Z));
                     }
         }
-        foreach (var npc in locations.Keys)
+        var sold = new HashSet<uint>();
+        foreach (var (npc, places) in locations)
+        {
+            cancel.ThrowIfCancellationRequested();
+            sold.Clear();
             foreach (var shop in stockByNpc[npc])
                 foreach (var item in inventory[shop])
                 {
-                    if (!sellers.TryGetValue(item, out var ids)) sellers[item] = ids = [];
-                    ids.Add(npc);
+                    if (!sold.Add(item)) continue;
+                    if (!sellers.TryGetValue(item, out var list)) sellers[item] = list = new(places.Count);
+                    list.AddRange(places);
                 }
+        }
     }
 }

@@ -14,6 +14,26 @@ if (!catalog.Find(5056).Any(v => v.Territory == 129 &&
     throw new Exception("Bronze Ingot vendor in Limsa Lominsa missing.");
 if (catalog.Find(2).Any() || catalog.Find(5056).Distinct().Count() != catalog.Find(5056).Count())
     throw new Exception("Unexpected sale or duplicate placement.");
+var seen = new HashSet<Vendor>();
+int indexed = 0;
+foreach (var item in game.Excel.GetSheet<Item>())
+{
+    var vendors = catalog.Find(item.RowId);
+    if (catalog.Has(item.RowId) != (vendors.Count > 0))
+        throw new Exception($"Inconsistent index for {item.RowId}.");
+    if (vendors.Count == 0) continue;
+    indexed++;
+    seen.Clear();
+    foreach (var vendor in vendors)
+        if (!seen.Add(vendor)) throw new Exception($"Repeated placement for {item.RowId}.");
+}
+if (indexed != catalog.Count) throw new Exception("Missing item row.");
+try
+{
+    _ = new Catalog(game, new CancellationToken(canceled: true));
+    throw new Exception("Index build ignored cancellation.");
+}
+catch (OperationCanceledException) { }
 var timer = System.Diagnostics.Stopwatch.StartNew();
 for (int i = 0; i < 100000; i++) if (!catalog.Has(4868)) throw new Exception("Repeated lookup");
 Console.WriteLine($"100000 warm menu lookups: {timer.ElapsedMilliseconds} ms");

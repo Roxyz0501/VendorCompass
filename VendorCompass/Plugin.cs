@@ -33,6 +33,12 @@ public sealed class Plugin : IDalamudPlugin
     private bool open, focusVendors, catalogErrorReported;
     private string itemName = "";
     private (Vendor Place, string Label)[] rows = [];
+    private (Vendor Place, string Label)[] pendingRows = [];
+    private readonly Dictionary<(uint Npc, uint Territory), string> labels = new();
+    private readonly HashSet<uint> attuned = new();
+    private readonly List<(bool Remote, bool Locked, float Distance, uint Npc, int Index)> order = new();
+    private Dalamud.Game.ClientLanguage nameLanguage;
+    private uint? namedItem;
     private int page;
     private const int PageSize = 12;
 
@@ -87,7 +93,12 @@ public sealed class Plugin : IDalamudPlugin
         travel.End(null);
         config.Flush();
         rows = [];
+        pendingRows = [];
         itemName = "";
+        namedItem = null;
+        labels.Clear();
+        attuned.Clear();
+        order.Clear();
         open = false;
     }
 
@@ -95,9 +106,10 @@ public sealed class Plugin : IDalamudPlugin
     {
         if (!config.Current.Enabled || !catalog.IsCompletedSuccessfully) return;
         ulong raw;
-        if (args.Target is MenuTargetInventory inventory)
+        var target = args.Target;
+        if (target is MenuTargetInventory inventory)
             raw = inventory.TargetItem?.ItemId ?? 0;
-        else if (args.Target is MenuTargetDefault)
+        else if (target is MenuTargetDefault)
         {
             var recipeItem = AgentRecipeItemContext.Instance();
             if (recipeItem != null && args.EventInterfaces.Contains((nint)recipeItem))
@@ -110,26 +122,84 @@ public sealed class Plugin : IDalamudPlugin
         }
         else return;
         uint id = ItemKey.Normalize(raw);
-        if (!catalog.Result.Has(id)) return;
-        args.AddMenuItem(new MenuItem { Name = T("Find"), OnClicked = _ => ShowVendors(id) });
+        if (catalog.Result.Has(id)) AddVendorMenu(args, id);
     }
+
+    private void AddVendorMenu(IMenuOpenedArgs args, uint id)
+    {
+        args.AddMenuItem(new MenuItem { Name = T("Find"), UseDefaultPrefix = true, OnClicked = _ => ShowVendors(id) });
+    }
+
+    private void SortPlaces(IReadOnlyList<Vendor> places)
+    {
+        var current = client.TerritoryType;
+        uint? remote = null;
+        int localCount = 0;
+        bool checkAttunement = false;
+        for (int i = 0; i < places.Count; i++)
+        {
+            var territory = places[i].Territory;
+            if (territory == current) localCount++;
+            else if (remote == null) remote = territory;
+            else if (remote != territory) checkAttunement = true;
+        }
+
+        // Only distinct remote territories can change rank with attunement.
+        attuned.Clear();
+        if (checkAttunement)
+        {
+            int count = destinations.Length;
+            for (int i = 0; i < count; i++)
+                if (destinations[i] is { IsApartment: false, IsSharedHouse: false, SubIndex: 0 } d)
+                    attuned.Add(d.TerritoryId);
+        }
+        var pos = localCount > 1 ? objects.LocalPlayer?.Position ?? Vector3.Zero : Vector3.Zero;
+        order.Clear();
+        for (int i = 0; i < places.Count; i++)
+        {
+            var v = places[i];
+            bool away = v.Territory != current;
+            // The original index preserves stable ordering for equal keys.
+            order.Add((away, away && !attuned.Contains(v.Territory),
+                away ? v.Territory : Vector3.DistanceSquared(v.Position, pos), v.Npc, i));
+        }
+        order.Sort();
+    }
+
     private void ShowVendors(uint id)
     {
         var places = catalog.Result.Find(id);
-        var pos = objects.LocalPlayer?.Position ?? Vector3.Zero;
-        var attuned = destinations.Where(d => !d.IsApartment && !d.IsSharedHouse && d.SubIndex == 0).Select(d => d.TerritoryId).ToHashSet();
-        var names = data.GetExcelSheet<ENpcResident>();
-        var areas = data.GetExcelSheet<TerritoryType>();
-        itemName = data.GetExcelSheet<Item>().GetRowOrDefault(id)?.Name.ExtractText() ?? $"#{id}";
-        rows = places.OrderBy(v => v.Territory != client.TerritoryType)
-            .ThenBy(v => !attuned.Contains(v.Territory))
-            .ThenBy(v => v.Territory == client.TerritoryType ? Vector3.DistanceSquared(v.Position, pos) : v.Territory)
-            .ThenBy(v => v.Npc).Select(v =>
+        if (places.Count > 1) SortPlaces(places);
+        var gameLanguage = data.Language;
+        if (nameLanguage != gameLanguage)
+        {
+            labels.Clear();
+            namedItem = null;
+            nameLanguage = gameLanguage;
+        }
+        var nextName = namedItem == id ? itemName : data.GetExcelSheet<Item>().GetRowOrDefault(id)?.Name.ExtractText();
+        Lumina.Excel.ExcelSheet<ENpcResident>? names = null;
+        Lumina.Excel.ExcelSheet<TerritoryType>? areas = null;
+        // Keep the current page intact until every new row has been resolved.
+        if (pendingRows.Length != places.Count) pendingRows = new (Vendor, string)[places.Count];
+        for (int i = 0; i < pendingRows.Length; i++)
+        {
+            var v = places[places.Count == 1 ? 0 : order[i].Index];
+            var key = (v.Npc, v.Territory);
+            if (!labels.TryGetValue(key, out var label))
             {
+                names ??= data.GetExcelSheet<ENpcResident>();
+                areas ??= data.GetExcelSheet<TerritoryType>();
                 var name = names.GetRowOrDefault(v.Npc)?.Singular.ExtractText();
                 var area = areas.GetRowOrDefault(v.Territory)?.PlaceName.ValueNullable?.Name.ExtractText();
-                return (v, $"{(string.IsNullOrWhiteSpace(name) ? $"#{v.Npc}" : name)}  ·  {area}");
-            }).ToArray();
+                label = $"{(string.IsNullOrWhiteSpace(name) ? $"#{v.Npc}" : name)}  ·  {area}";
+                if (name != null && area != null) labels.Add(key, label);
+            }
+            pendingRows[i] = (v, label);
+        }
+        itemName = nextName ?? $"#{id}";
+        namedItem = nextName == null ? null : id;
+        (rows, pendingRows) = (pendingRows, rows);
         page = 0;
         focusVendors = open = true;
         if (travel.Target == null) travel.End(null);
@@ -185,7 +255,8 @@ public sealed class Plugin : IDalamudPlugin
             return;
         }
         // Use the host's game font for game-supplied names.
-        using (pi.UiBuilder.DefaultFontHandle.Push()) ImGui.TextUnformatted(itemName);
+        var gameFont = pi.UiBuilder.DefaultFontHandle;
+        using (gameFont.Push()) ImGui.TextUnformatted(itemName);
         if (rows.Length > PageSize)
         {
             if (ImGui.ArrowButton("##previous", ImGuiDir.Left)) page = Math.Max(0, page - 1);
@@ -194,17 +265,19 @@ public sealed class Plugin : IDalamudPlugin
             ImGui.SameLine();
             if (ImGui.ArrowButton("##next", ImGuiDir.Right)) page = Math.Min((rows.Length - 1) / PageSize, page + 1);
         }
+        var map = T("Map");
+        var go = T("Go");
         for (int i = page * PageSize; i < Math.Min((page + 1) * PageSize, rows.Length); i++)
         {
             var (place, label) = rows[i];
             ImGui.PushID(i);
-            if (ImGui.SmallButton(T("Map"))) gui.OpenMapWithMapLink(place.Territory, place.Map, place.Position);
+            if (ImGui.SmallButton(map)) gui.OpenMapWithMapLink(place.Territory, place.Map, place.Position);
             ImGui.SameLine();
             ImGui.BeginDisabled(travel.Target != null);
-            if (ImGui.SmallButton(T("Go"))) travel.Start(place);
+            if (ImGui.SmallButton(go)) travel.Start(place);
             ImGui.EndDisabled();
             ImGui.SameLine();
-            using (pi.UiBuilder.DefaultFontHandle.Push()) ImGui.TextUnformatted(label);
+            using (gameFont.Push()) ImGui.TextUnformatted(label);
             ImGui.PopID();
         }
     }
