@@ -2,8 +2,8 @@
   "Author": "Roxyz0501",
   "Name": "Vendor Compass",
   "InternalName": "VendorCompass",
-  "Punchline": "Find NPC vendors from an item’s context menu and travel to their shops.",
-  "Description": "Right-click an item to choose a vendor, mark the map, or travel via an unlocked aetheryte and walk using vnavmesh. Open with /vendorcompass.",
+  "Punchline": "販売NPCを探して移動 / Find and travel to NPC vendors.",
+  "Description": "できること　所持していないアイテムも販売NPCを探せます。自動移動にはvnavmeshが必要です。\n主な操作　アイテムを右クリックして「販売NPCを探す」を選びます。候補の「地図」で場所を確認し、「移動」で必要に応じて開放済みのエーテライトへテレポしてからNPCまで歩きます。\n主なコマンド　/vendorcompass でVendor Compassのウィンドウを開きます。\n\nFeatures — Find NPC vendors even for items you don’t own. Automatic travel requires vnavmesh.\nHow to use — Right-click an item and select Find vendors. Choose Map to see a location or Travel to walk to the vendor, teleporting to an unlocked aetheryte first if needed.\nCommands — /vendorcompass opens the Vendor Compass window.",
   "DalamudApiLevel": 15,
   "ApplicableVersion": "any",
   "Tags": [

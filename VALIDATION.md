@@ -1,3 +1,10 @@
+# Vendor Compass 1.0.0.3 — 2027-01-01
+
+- The only registered command, /vendorcompass, opens the window and ignores arguments. Registration, removal and the command reference share a single constant. The table has one syntax column, description and copy icon.
+- Checked the three shared sources byte for byte against the templates. Headless ImGui at 680 × 400 exercised Settings, Commands, Information, Language settings and Support in order. Switched the active language through all seven codes. Clicked the copy icon in each language with an isolated clipboard callback. Each click wrote exactly /vendorcompass once. The system clipboard was untouched.
+- The simulated dependency checks, navigation cases, 15,711 indexed items and configuration recovery passed. Five changes wrote 220 logical bytes and 480 unchanged checkpoints wrote nothing. The command list is static and requires no network, game sheet or disk reads on tab selection.
+- Release rebuild and packaging completed without warnings or errors. Checked the DLL and manifest version, all five archive entries, notices, URLs and matching Japanese and English listing strings. No live client or OS clipboard integration test.
+
 # Vendor Compass 1.0.0.2 — 2026-12-12
 
 Compared 1.0.0.1 and 1.0.0.2 offline against the same local SqPack (2026.11.25.0000.0000). .NET 10 Release, tiered compilation disabled, Dalamud API 15. The harness invoked the production methods with Lumina game sheets, simulated host services and a headless native ImGui context. Each timing and current-thread allocation is a median of seven warmed samples after garbage collection. The test uses a fixed character position in territory 129 and 160 simulated teleport entries. These timings include test doubles and do not measure live game frames or network latency.

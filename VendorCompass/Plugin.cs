@@ -62,11 +62,11 @@ public sealed class Plugin : IDalamudPlugin
             Loc.FromGame(client.ClientLanguage) ?? Loc.Normalize(pi.UiLanguage) ?? "en";
         config.Change(config.Current with { Language = language });
         travel = new(pi, client, objects, destinations, condition, log);
-        fonts = new(pi.UiBuilder.FontAtlas, []);
+        fonts = new(pi.UiBuilder.FontAtlas, Loc.Languages.Select(lang => CommandReference.Tab.GetFontText(lang.Code)));
         var game = data.GameData;
         catalog = Task.Run(() => new Catalog(game, cancel.Token));
         command = new((_, _) => Open()) { HelpMessage = T("Vendors") };
-        commands.AddHandler("/vendorcompass", command);
+        commands.AddHandler(CommandReference.Open, command);
         menu.OnMenuOpened += OnMenu;
         pi.UiBuilder.Draw += Draw;
         pi.UiBuilder.OpenConfigUi += Open;
@@ -239,7 +239,9 @@ public sealed class Plugin : IDalamudPlugin
                 command.HelpMessage = T("Vendors");
             }, T("Support"), () => StandardPluginTabs.DrawSupportContent(T("SupportHeading"), T("SupportText"), T("SupportRecipient"), T("OpenKoFi")),
                 StandardPluginInfo.Title(language),
-                Dependencies.All.Length == 0 ? null : () => dependencyInfo.Draw(pi, language));
+                Dependencies.All.Length == 0 ? null : () => dependencyInfo.Draw(pi, language),
+                commandsLabel: StandardPluginCommands.Title(language),
+                drawCommands: () => CommandReference.Tab.Draw(language));
             ImGui.EndTabBar();
         }
         ImGui.End();
@@ -290,7 +292,7 @@ public sealed class Plugin : IDalamudPlugin
         pi.UiBuilder.Draw -= Draw;
         pi.UiBuilder.OpenMainUi -= Open;
         pi.UiBuilder.OpenConfigUi -= Open;
-        commands.RemoveHandler("/vendorcompass");
+        commands.RemoveHandler(CommandReference.Open);
         travel.End(null);
         cancel.Cancel();
         try { catalog.GetAwaiter().GetResult(); }
